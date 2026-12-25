@@ -144,12 +144,39 @@ def main():
             airport_evaluation = airport["evaluation"]
 
             print(f"\n{airport['icao']}:")
+            print(f"  Timeline status: "f"{airport_evaluation['timeline_status']}")
+            print(f"  Prevailing/reference category: "f"{airport_evaluation['prevailing_category']}")
+            print(f"  Worst classified scenario: "f"{airport_evaluation['worst_case_category']}")
             print(f"  Risk: {airport_evaluation['risk_level']}")
             print(f"  Data status: {airport_evaluation['data_status']}")
             print(
                 f"  Flight category: "
                 f"{airport_evaluation.get('flight_category', 'UNKNOWN')}"
             )
+
+            for scenario in airport_evaluation.get(
+                    "transitions", []
+            ):
+                category = scenario["evaluation"]["flight_category"]
+
+                print(f"  BECMG target: {category}")
+                print(f"    From: {scenario['from']}")
+                print(f"    Until: {scenario['to']}")
+
+            for scenario in airport_evaluation.get(
+                    "alternatives", []
+            ):
+                category = scenario["evaluation"]["flight_category"]
+
+                change = scenario["change"]
+                probability = scenario["probability"]
+
+                if probability is not None:
+                    change = f"{change}{probability}"
+
+                print(f"  {change}: {category}")
+                print(f"    From: {scenario['from']}")
+                print(f"    Until: {scenario['to']}")
 
             display_factors(airport_evaluation.get("factors", {}))
 
@@ -220,6 +247,10 @@ def main():
 
             display_factors(point_evaluation.get("factors", {}))
 
+        print(
+            f"  Detected category: "
+            f"{point_evaluation.get('detected_category', 'UNKNOWN')}"
+        )
         issues = point_evaluation.get("issues", [])
 
         if issues:
