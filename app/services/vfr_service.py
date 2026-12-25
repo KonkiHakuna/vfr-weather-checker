@@ -22,9 +22,17 @@ def get_risk_level(factors: dict) -> str:
 
     return max(known, key=lambda level: RISK_LEVELS[level])
 
+def get_data_status(factors: dict) -> str:
+    # Check whether all evaluated factors are available.
+    if not factors:
+        return "INCOMPLETE"
 
-def get_flight_category(visibility_m=None, ceiling_ft=None, allow_visibility_only=None):
-    # Flight category needs visibility or a measured cloud ceiling.
+    if any(level not in RISK_LEVELS for level in factors.values()):
+        return "INCOMPLETE"
+
+    return "COMPLETE"
+
+def get_flight_category(visibility_m=None, ceiling_ft=None):
     if visibility_m is None and ceiling_ft is None:
         return "UNKNOWN"
 
@@ -52,14 +60,11 @@ def get_flight_category(visibility_m=None, ceiling_ft=None, allow_visibility_onl
     ):
         return "MVFR"
 
-    # Without both measurements, VFR cannot normally be confirmed.
+    # Good visibility alone does not confirm VFR category.
     if visibility_sm is None or ceiling_ft is None:
-        if allow_visibility_only and visibility_sm is not None:
-            return "VFR"
         return "UNKNOWN"
 
     return "VFR"
-
 
 def evaluate_weather(weather: dict | None):
     if weather is None:
@@ -69,6 +74,7 @@ def evaluate_weather(weather: dict | None):
             "flight_category": "UNKNOWN",
             "factors": {},
             "issues": ["Weather data unavailable"],
+            "data_status": "INCOMPLETE",
         }
 
     factors = {}
@@ -165,12 +171,18 @@ def evaluate_weather(weather: dict | None):
 
     risk_level = get_risk_level(factors)
 
+    # Cloud ceiling is not currently provided by route forecasts.
+    factors["cloud_ceiling"] = "UNKNOWN"
+    issues.append("Cloud ceiling data unavailable")
+
+    risk_level = get_risk_level(factors)
+
     return {
         "rating": risk_level,
         "risk_level": risk_level,
+        "data_status": get_data_status(factors),
         "flight_category": get_flight_category(
-            visibility_m=visibility,
-            allow_visibility_only=True
+            visibility_m=visibility
         ),
         "factors": factors,
         "issues": issues,
@@ -185,6 +197,7 @@ def evaluate_taf(taf: dict | None, flight_time: datetime):
             "flight_category": "UNKNOWN",
             "factors": {},
             "issues": ["TAF unavailable"],
+            "data_status": "INCOMPLETE",
         }
 
     icao = taf.get("icao", "Airport")
@@ -271,8 +284,14 @@ def evaluate_taf(taf: dict | None, flight_time: datetime):
 
         risk_level = get_risk_level(factors)
 
+        data_status = get_data_status(factors)
+
+        if visibility_m is None or ceiling_ft is None:
+            data_status = "INCOMPLETE"
+
         evaluations.append({
             "risk_level": risk_level,
+            "data_status": data_status,
             "flight_category": category,
             "factors": factors,
             "issues": issues,
@@ -308,6 +327,15 @@ def evaluate_taf(taf: dict | None, flight_time: datetime):
 
     risk_level = get_risk_level(combined_factors)
 
+    data_status = (
+        "COMPLETE"
+        if all(
+            item["data_status"] == "COMPLETE"
+            for item in evaluations
+        )
+        else "INCOMPLETE"
+    )
+
     return {
         "rating": risk_level,
         "risk_level": risk_level,
@@ -318,6 +346,7 @@ def evaluate_taf(taf: dict | None, flight_time: datetime):
             for evaluation in evaluations
             for issue in evaluation["issues"]
         )),
+        "data_status": data_status
     }
 
 
@@ -392,6 +421,16 @@ def evaluate_flight(
         )
     )
 
+    # Check the completeness of airport and route evaluations.
+    data_status = (
+        "COMPLETE"
+        if route_points and all(
+            evaluation.get("data_status") == "COMPLETE"
+            for evaluation in evaluations
+        )
+        else "INCOMPLETE"
+    )
+
     return {
         "rating": risk_level,
         "risk_level": risk_level,
@@ -400,5 +439,6 @@ def evaluate_flight(
         "missing_weather_data": missing_weather_data,
         "unknown_flight_categories": unknown_flight_categories,
         "unknown_airport_evaluations": unknown_airport_evaluations,
-        "evaluated_points": len(route_points)
+        "evaluated_points": len(route_points),
+        "data_status": data_status
     }
