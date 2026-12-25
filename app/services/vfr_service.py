@@ -1,6 +1,11 @@
 
 from datetime import datetime
 
+from math import isfinite
+
+from app.services.taf_timeline_service import (
+    get_taf_scenarios
+)
 
 RISK_LEVELS = {
     "LOW": 0,
@@ -32,10 +37,11 @@ def get_data_status(factors: dict) -> str:
 
     return "COMPLETE"
 
-def get_flight_category(visibility_m=None, ceiling_ft=None):
-    if visibility_m is None and ceiling_ft is None:
-        return "UNKNOWN"
-
+def get_detected_category(
+    visibility_m=None,
+    ceiling_ft=None,
+    no_ceiling=False
+):
     visibility_sm = (
         visibility_m / 1609.344
         if visibility_m is not None
@@ -60,11 +66,38 @@ def get_flight_category(visibility_m=None, ceiling_ft=None):
     ):
         return "MVFR"
 
-    # Good visibility alone does not confirm VFR category.
-    if visibility_sm is None or ceiling_ft is None:
+    if visibility_sm is None:
+        return "UNKNOWN"
+
+    if ceiling_ft is None and not no_ceiling:
         return "UNKNOWN"
 
     return "VFR"
+
+def get_flight_category(
+    visibility_m=None,
+    ceiling_ft=None,
+    ceiling_status=None
+):
+    # A complete category requires both weather elements.
+    if visibility_m is None:
+        return "UNKNOWN"
+
+    if ceiling_status == "UNKNOWN":
+        return "UNKNOWN"
+
+    no_ceiling = (
+        ceiling_status == "NO_REPORTED_CEILING"
+    )
+
+    if ceiling_ft is None and not no_ceiling:
+        return "UNKNOWN"
+
+    return get_detected_category(
+        visibility_m,
+        ceiling_ft,
+        no_ceiling
+    )
 
 def evaluate_weather(weather: dict | None):
     if weather is None:
@@ -186,146 +219,224 @@ def evaluate_weather(weather: dict | None):
         ),
         "factors": factors,
         "issues": issues,
-    }
-
-
-def evaluate_taf(taf: dict | None, flight_time: datetime):
-    if taf is None:
-        return {
-            "rating": "UNKNOWN",
-            "risk_level": "UNKNOWN",
-            "flight_category": "UNKNOWN",
-            "factors": {},
-            "issues": ["TAF unavailable"],
-            "data_status": "INCOMPLETE",
-        }
-
-    icao = taf.get("icao", "Airport")
-    matching_forecasts = []
-
-    # Find forecasts covering the planned flight time.
-    for forecast in taf.get("forecasts", []):
-        start = datetime.fromisoformat(forecast["from"])
-        end = datetime.fromisoformat(forecast["to"])
-
-        if start <= flight_time < end:
-            matching_forecasts.append(forecast)
-
-    if not matching_forecasts:
-        return {
-            "rating": "UNKNOWN",
-            "risk_level": "UNKNOWN",
-            "flight_category": "UNKNOWN",
-            "factors": {},
-            "issues": [f"{icao}: no TAF forecast for flight time"],
-        }
-
-    evaluations = []
-
-    for forecast in matching_forecasts:
-        factors = {}
-        issues = []
-
-        visibility_sm = forecast.get("visibility")
-        gusts = forecast.get("wind_gust_kt")
-
-        # TAF visibility is expected in statute miles.
-        visibility_m = (
-            visibility_sm * 1609.344
-            if isinstance(visibility_sm, (int, float))
-            else None
+        "detected_category": get_detected_category(
+            visibility_m=visibility
         )
-
-        ceiling_ft = None
-
-        for cloud in forecast.get("clouds", []):
-            cover = cloud.get("cover")
-            base = cloud.get("base")
-
-            if cover in ("BKN", "OVC", "VV") and base is not None:
-                ceiling_ft = (
-                    base if ceiling_ft is None
-                    else min(ceiling_ft, base)
-                )
-
-            if cloud.get("type") in ("CB", "TCU"):
-                factors["convection"] = "SEVERE"
-                issues.append(f"{icao}: convective clouds")
-
-        category = get_flight_category(visibility_m, ceiling_ft)
-
-        if category == "LIFR":
-            factors["flight_conditions"] = "SEVERE"
-            issues.append(f"{icao}: LIFR conditions")
-        elif category == "IFR":
-            factors["flight_conditions"] = "HIGH"
-            issues.append(f"{icao}: IFR conditions")
-        elif category == "MVFR":
-            factors["flight_conditions"] = "MODERATE"
-            issues.append(f"{icao}: MVFR conditions")
-        elif category == "VFR":
-            factors["flight_conditions"] = "LOW"
-        else:
-            factors["flight_conditions"] = "UNKNOWN"
-
-        if gusts is None:
-            factors["wind_gusts"] = "UNKNOWN"
-        elif gusts > 40:
-            factors["wind_gusts"] = "SEVERE"
-            issues.append(f"{icao}: very strong wind gusts")
-        elif gusts > 25:
-            factors["wind_gusts"] = "HIGH"
-            issues.append(f"{icao}: strong wind gusts")
-        elif gusts > 18:
-            factors["wind_gusts"] = "MODERATE"
-            issues.append(f"{icao}: moderate wind gusts")
-        else:
-            factors["wind_gusts"] = "LOW"
-
-        risk_level = get_risk_level(factors)
-
-        data_status = get_data_status(factors)
-
-        if visibility_m is None or ceiling_ft is None:
-            data_status = "INCOMPLETE"
-
-        evaluations.append({
-            "risk_level": risk_level,
-            "data_status": data_status,
-            "flight_category": category,
-            "factors": factors,
-            "issues": issues,
-        })
-
-    # Use the most restrictive forecast category.
-    category_order = {
-        "UNKNOWN": -1,
-        "VFR": 0,
-        "MVFR": 1,
-        "IFR": 2,
-        "LIFR": 3,
     }
 
-    category = max(
-        (item["flight_category"] for item in evaluations),
-        key=lambda value: category_order[value]
+def get_wind_risk(speed, moderate, high, severe):
+    if (
+        type(speed) not in (int, float)
+        or not isfinite(speed)
+        or speed < 0
+    ):
+        return "UNKNOWN"
+
+    if speed > severe:
+        return "SEVERE"
+
+    if speed > high:
+        return "HIGH"
+
+    if speed > moderate:
+        return "MODERATE"
+
+    return "LOW"
+
+def evaluate_taf_conditions(conditions: dict):
+    factors = {}
+    issues = []
+
+    visibility = conditions.get("visibility_m")
+    ceiling = conditions.get("ceiling_ft")
+    ceiling_status = conditions.get("ceiling_status")
+
+    visibility_qualifier = conditions.get(
+        "visibility_qualifier"
     )
 
+    # Do not treat a lower bound as an exact measurement.
+    if visibility_qualifier == "AT_LEAST":
+        if visibility is None or visibility <= 5 * 1609.344:
+            visibility = None
+
+    category = get_flight_category(
+        visibility,
+        ceiling,
+        ceiling_status
+    )
+
+    detected_category = get_detected_category(
+        visibility,
+        ceiling,
+        no_ceiling=(
+            ceiling_status == "NO_REPORTED_CEILING"
+        )
+    )
+
+    category_risks = {
+        "VFR": "LOW",
+        "MVFR": "MODERATE",
+        "IFR": "HIGH",
+        "LIFR": "SEVERE",
+        "UNKNOWN": "UNKNOWN"
+    }
+
+    factors["flight_conditions"] = category_risks[
+        detected_category
+    ]
+
+    # Evaluate sustained wind and reported gusts.
+    factors["wind"] = get_wind_risk(
+        conditions.get("wind_speed_kt"),
+        12, 20, 30
+    )
+
+    factors["wind_gusts"] = get_wind_risk(
+        conditions.get("wind_gust_kt"),
+        18, 25, 40
+    )
+
+    # Detect convective clouds.
+    for cloud in conditions.get("clouds") or []:
+        if cloud.get("type") in ("CB", "TCU"):
+            factors["convection"] = "SEVERE"
+
+    # Report detected weather issues.
+    for name, level in factors.items():
+        if level != "LOW":
+            label = name.replace("_", " ").capitalize()
+            issues.append(f"{label}: {level}")
+
+    if category == "UNKNOWN":
+        issues.append(
+            "Flight category cannot be fully determined"
+        )
+
+    risk_level = get_risk_level(factors)
+    data_status = get_data_status(factors)
+
+    if category == "UNKNOWN":
+        data_status = "INCOMPLETE"
+
+    return {
+        "risk_level": risk_level,
+        "data_status": data_status,
+        "flight_category": category,
+        "detected_category": detected_category,
+        "factors": factors,
+        "issues": issues
+    }
+
+def evaluate_taf(
+    taf: dict | None,
+    flight_time: datetime
+):
+    scenarios = get_taf_scenarios(
+        taf,
+        flight_time
+    )
+
+    if scenarios["status"] == "UNAVAILABLE":
+        return {
+            "rating": "UNKNOWN",
+            "risk_level": "UNKNOWN",
+            "data_status": "INCOMPLETE",
+            "flight_category": "UNKNOWN",
+            "prevailing_category": "UNKNOWN",
+            "worst_case_category": "UNKNOWN",
+            "timeline_status": "UNAVAILABLE",
+            "factors": {},
+            "issues": [scenarios["reason"]],
+        }
+
+    # Evaluate prevailing weather.
+    prevailing = {
+        "conditions": scenarios["prevailing"],
+        "evaluation": evaluate_taf_conditions(
+            scenarios["prevailing"]
+        )
+    }
+
+    # Evaluate BECMG target conditions.
+    transitions = []
+
+    for scenario in scenarios["transitions"]:
+        transitions.append({
+            **scenario,
+            "evaluation": evaluate_taf_conditions(
+                scenario["conditions"]
+            )
+        })
+
+    # Evaluate TEMPO and PROB scenarios.
+    alternatives = []
+
+    for scenario in scenarios["alternatives"]:
+        alternatives.append({
+            **scenario,
+            "evaluation": evaluate_taf_conditions(
+                scenario["conditions"]
+            )
+        })
+
+    all_scenarios = [
+        prevailing,
+        *transitions,
+        *alternatives
+    ]
+
+    evaluations = [
+        scenario["evaluation"]
+        for scenario in all_scenarios
+    ]
+
+    # Combine the highest detected risks.
     combined_factors = {}
 
     for evaluation in evaluations:
         for name, level in evaluation["factors"].items():
-            previous = combined_factors.get(name, "UNKNOWN")
+            previous = combined_factors.get(
+                name,
+                "UNKNOWN"
+            )
 
             if level in RISK_LEVELS and (
                 previous not in RISK_LEVELS
                 or RISK_LEVELS[level] > RISK_LEVELS[previous]
             ):
                 combined_factors[name] = level
+
             elif name not in combined_factors:
                 combined_factors[name] = level
 
-    risk_level = get_risk_level(combined_factors)
+    # Find the worst classified forecast scenario.
+    category_order = {
+        "UNKNOWN": -1,
+        "VFR": 0,
+        "MVFR": 1,
+        "IFR": 2,
+        "LIFR": 3
+    }
+
+    worst_category = max(
+        (
+            item["flight_category"]
+            for item in evaluations
+        ),
+        key=lambda category: category_order[category]
+    )
+
+    prevailing_category = prevailing[
+        "evaluation"
+    ]["flight_category"]
+
+    # Do not present transitional conditions as certain.
+    flight_category = (
+        "UNKNOWN"
+        if scenarios["status"] == "TRANSITION"
+        else prevailing_category
+    )
 
     data_status = (
         "COMPLETE"
@@ -336,19 +447,37 @@ def evaluate_taf(taf: dict | None, flight_time: datetime):
         else "INCOMPLETE"
     )
 
+    # Preserve the source of each detected issue.
+    issues = []
+
+    for scenario in all_scenarios:
+        source = scenario.get("change", "PREVAILING")
+        probability = scenario.get("probability")
+
+        if probability is not None:
+            source = f"{source}{probability}"
+
+        for issue in scenario["evaluation"]["issues"]:
+            issues.append(
+                f"{taf['icao']} [{source}]: {issue}"
+            )
+
+    risk_level = get_risk_level(combined_factors)
+
     return {
         "rating": risk_level,
         "risk_level": risk_level,
-        "flight_category": category,
+        "data_status": data_status,
+        "flight_category": flight_category,
+        "prevailing_category": prevailing_category,
+        "worst_case_category": worst_category,
+        "timeline_status": scenarios["status"],
+        "prevailing": prevailing,
+        "transitions": transitions,
+        "alternatives": alternatives,
         "factors": combined_factors,
-        "issues": list(dict.fromkeys(
-            issue
-            for evaluation in evaluations
-            for issue in evaluation["issues"]
-        )),
-        "data_status": data_status
+        "issues": list(dict.fromkeys(issues))
     }
-
 
 def evaluate_flight(
     route_points: list,

@@ -4,6 +4,10 @@ import httpx
 from datetime import datetime, timezone
 from math import isfinite
 
+from app.services.aviation_weather_parser import (
+    parse_visibility,
+    parse_ceiling
+)
 
 BASE_URL = "https://aviationweather.gov/api/data"
 
@@ -96,6 +100,8 @@ def get_metar(icao: str):
         "cloud_cover": metar.get("cover"),
         "clouds": metar.get("clouds"),
         "raw_metar": metar.get("rawOb"),
+        **parse_visibility(metar.get("visib")),
+        **parse_ceiling(metar.get("clouds"))
     }
 
 
@@ -161,6 +167,18 @@ def get_taf(icao: str):
                 "visibility": forecast.get("visib"),
                 "weather": forecast.get("wxString"),
                 "clouds": clouds,
+                "probability": forecast.get("probability"),
+
+                "change_complete_time": (
+                    timestamp_to_iso(forecast["timeBec"])
+                    if forecast.get("timeBec") is not None
+                    else None
+                ),
+
+                "vertical_visibility": forecast.get("vertVis"),
+
+                **parse_visibility(forecast.get("visib")),
+                **parse_ceiling(clouds)
             })
 
         return {
