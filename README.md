@@ -1,264 +1,416 @@
+
 # VFR Weather Checker
 
-**VFR Weather Checker** is a Python application for checking weather conditions along a planned **VFR (Visual Flight Rules)** route using **FastAPI** and external aviation/weather data sources.
+A Python-based aviation weather analysis tool designed to identify potential weather-related risks along a planned Visual Flight Rules (VFR) flight route.
 
-Based on information such as:
-
-- Departure airport (ICAO)
-- Arrival airport (ICAO)
-- Departure time
-- Arrival time
-- Planned cruise altitude
-
-the application generates a simplified flight route, retrieves weather forecasts for points along the route and evaluates potential weather-related risks.
+The application combines aviation weather reports, meteorological forecasts, geographic calculations and a rule-based evaluation engine to provide a structured overview of expected weather conditions.
 
 ## Project Status
 
-The core functionality is **implemented and working**.
-
-The project currently includes:
-
-- FastAPI backend
-- Command-line interface
-- Route weather evaluation
-- Airport METAR/TAF evaluation
-- Cruise-altitude wind data
-- Overall route risk summary
-- Normal and detailed CLI display modes
-
-Further improvements may include more advanced wind analysis, better cloud ceiling support, automated tests and a graphical interface.
+The core backend and command-line interface are implemented and working. The project is under active development, with a focus on meteorological accuracy, reliable data processing and transparent handling of incomplete information.
 
 ## Features
 
-- Flight input using ICAO airport codes
-- Validation of departure and arrival times
-- Planned cruise altitude input
-- Route generation between airports
-- Weather forecasts for multiple route points
-- Weather data from Open-Meteo
-- Weather data from MET Norway
-- METAR and TAF reports for departure and arrival airports
-- Weather comparison between providers
-- Surface wind evaluation
-- Wind gust evaluation
-- Visibility evaluation
-- Precipitation evaluation
-- Cruise-altitude wind forecast
-- Cruise-altitude wind risk evaluation
-- Simplified VFR flight category evaluation
-- Overall flight risk level
-- Detected weather issues
-- Missing weather data handling
-- Command-line interface
-- Normal and detailed CLI display modes
-- Distance and route progress for each route point
+### Flight Planning
 
-## Weather Evaluation
+- Airport lookup using ICAO codes
+- Departure and arrival time validation
+- Cruise altitude input
+- Great-circle route generation
+- Automatic route point spacing based on flight distance
+- Estimated flight time at each route point
 
-The application evaluates several weather-related factors:
+### Weather Data
 
-- Visibility
-- Surface wind
-- Wind gusts
-- Precipitation
-- Wind at cruise altitude
+- Integration with Open-Meteo
+- Integration with MET Norway
+- Integration with AviationWeather.gov
+- METAR and TAF retrieval
+- Asynchronous weather requests
+- Weather provider comparison
+- Independent handling of provider failures
 
-Each factor is assigned one of the following risk levels:
+### Weather Evaluation
 
-- `LOW`
-- `MODERATE`
-- `HIGH`
-- `SEVERE`
-- `UNKNOWN`
+- Visibility assessment
+- Surface wind assessment
+- Wind gust assessment
+- Precipitation assessment
+- Estimated wind at cruise altitude
+- Airport flight category classification
+- Detection of potentially adverse weather conditions
+- Overall flight risk aggregation
+- Explicit handling of missing and incomplete weather data
 
-The overall flight risk is based on the highest known risk level detected along the route and at the departure and arrival airports.
+### Aviation Weather Interpretation
 
-### Flight Categories
+- METAR and TAF data normalization
+- Visibility conversion from statute miles to meters
+- Cloud ceiling calculation using reported cloud layers
+- Distinction between missing ceiling data and no reported ceiling
+- Time-based TAF interpretation
+- Prevailing weather conditions
+- FM forecast changes
+- BECMG transitional periods
+- TEMPO temporary conditions
+- PROB probability-based scenarios
+- Separate evaluation of prevailing and alternative forecast conditions
 
-The application can also estimate simplified flight categories:
+## System Architecture
 
-- `VFR`
-- `MVFR`
-- `IFR`
-- `LIFR`
-- `UNKNOWN`
+```mermaid
+flowchart TD
+    A[Command-Line Interface] --> B[FastAPI Backend]
+    B --> C[Flight Request Validation]
+    C --> D[Airport Lookup]
+    D --> E[Route Generation]
 
-For route points, the category may be based on visibility only when cloud ceiling data is unavailable.
+    E --> F[Open-Meteo]
+    E --> G[MET Norway]
+    D --> H[AviationWeather.gov]
 
-For airport TAF data, both visibility and available cloud ceiling information are used.
+    F --> I[Weather Comparison]
+    G --> I
 
-## Cruise Altitude Weather
+    H --> J[METAR and TAF Parser]
+    J --> K[TAF Timeline Interpretation]
 
-The selected cruise altitude is used to retrieve wind forecasts from pressure levels available in Open-Meteo.
+    F --> L[Route Weather Evaluation]
+    K --> M[Airport Weather Evaluation]
 
-The application selects the pressure level whose geopotential height is closest to the requested cruise altitude.
+    L --> N[Overall Flight Evaluation]
+    M --> N
 
-Because pressure-level forecasts do not always match the exact requested altitude, cruise wind values should be treated as an approximation.
+    N --> O[Flight Weather Report]
+```
 
 ## Technologies
 
-- **Python**
-- **FastAPI**
-- **Pydantic**
-- **HTTPX**
-- **asyncio**
-- **Open-Meteo API**
-- **MET Norway API**
-- **AviationWeather.gov API**
-- **Git / GitHub**
+| Technology | Purpose |
+|---|---|
+| Python | Core application logic |
+| FastAPI | REST API backend |
+| Pydantic | Request validation |
+| HTTPX | HTTP communication |
+| asyncio | Concurrent weather requests |
+| airportsdata | Airport information and coordinates |
+| Open-Meteo API | Route weather forecasts |
+| MET Norway API | Additional weather forecasts |
+| AviationWeather.gov API | METAR and TAF reports |
+| Git / GitHub | Version control |
 
 ## Project Structure
 
 ```text
-app/
-├── main.py                           # FastAPI application
-├── cli.py                            # Command-line interface
-├── schemas/
-│   └── flight.py                     # Flight request validation
-├── services/
-│   ├── airport_service.py            # Airport information
-│   ├── route_service.py              # Route generation
-│   ├── open_meteo_service.py         # Open-Meteo forecasts
-│   ├── met_weather_service.py        # MET Norway forecasts
-│   ├── aviation_weather_service.py   # METAR and TAF
-│   ├── weather_comparison_service.py # Weather comparison
-│   └── vfr_service.py                # Weather evaluation
-└── utils/
-    └── geo.py                        # Geographic calculations
+vfr-weather-checker/
+├── app/
+│   ├── main.py
+│   ├── cli.py
+│   ├── schemas/
+│   │   └── flight.py
+│   ├── services/
+│   │   ├── airport_service.py
+│   │   ├── route_service.py
+│   │   ├── aviation_weather_service.py
+│   │   ├── aviation_weather_parser.py
+│   │   ├── taf_timeline_service.py
+│   │   ├── open_meteo_service.py
+│   │   ├── met_weather_service.py
+│   │   ├── weather_comparison_service.py
+│   │   └── vfr_service.py
+│   └── utils/
+│       └── geo.py
+├── requirements.txt
+├── .gitignore
+└── README.md
+```
+
+## Weather Evaluation
+
+The evaluation engine uses deterministic rules to identify potentially adverse weather conditions.
+
+Each evaluated weather factor receives one of the following risk levels:
+
+| Risk Level | Description |
+|---|---|
+| LOW | No significant risk detected by the implemented rules |
+| MODERATE | Moderately adverse conditions detected |
+| HIGH | Significant adverse conditions detected |
+| SEVERE | Severe adverse conditions detected |
+| UNKNOWN | Insufficient or unavailable information |
+
+The overall risk level represents the highest known risk detected across the evaluated route points and airport forecast scenarios.
+
+These risk levels are project-specific heuristics, not certified aviation safety ratings or calculated accident probabilities.
+
+### Data Completeness
+
+Weather risk and data completeness are evaluated separately.
+
+| Data Status | Description |
+|---|---|
+| COMPLETE | All currently required evaluation factors are available |
+| INCOMPLETE | One or more required factors are missing or unknown |
+
+A LOW risk result does not imply that all relevant weather information is available.
+
+### Flight Categories
+
+The application uses simplified aviation weather categories based on visibility and cloud ceiling.
+
+| Category | Ceiling | Visibility |
+|---|---|---|
+| VFR | Above 3000 ft AGL or no reported ceiling | Above 5 SM |
+| MVFR | 1000–3000 ft AGL | 3–5 SM |
+| IFR | 500–999 ft AGL | 1 to below 3 SM |
+| LIFR | Below 500 ft AGL | Below 1 SM |
+| UNKNOWN | Insufficient information | Insufficient information |
+
+The more restrictive known weather condition determines the detected limitation.
+
+A complete flight category requires sufficient information about both visibility and ceiling.
+
+When ceiling data is unavailable, the application may identify a visibility-based limitation while keeping the complete flight category UNKNOWN.
+
+These categories describe meteorological conditions and do not determine compliance with applicable VFR regulations or airspace-specific VMC minima.
+
+### TAF Scenario Evaluation
+
+TAF forecasts are interpreted according to the requested flight time.
+
+The application distinguishes between:
+
+- Prevailing conditions
+- Forecast changes beginning at a specified time (FM)
+- Gradual changes (BECMG)
+- Temporary conditions (TEMPO)
+- Probability-based scenarios (PROB)
+
+During a BECMG transition, both the reference conditions and the forecast target are considered.
+
+Temporary and probability-based conditions are evaluated separately from prevailing weather.
+
+The airport evaluation reports the prevailing category, worst classified scenario, timeline status and highest detected risk.
+
+### Cruise Altitude Weather
+
+The application retrieves wind forecasts from available atmospheric pressure levels.
+
+The pressure level with a geopotential height closest to the requested cruise altitude is selected.
+
+This provides an approximation of wind conditions at the planned altitude. Interpolation between pressure levels is planned for future development.
+
+## Installation
+
+Clone the repository:
+
+```bash
+git clone https://github.com/KonkiHakuna/vfr-weather-checker.git
+cd vfr-weather-checker
+```
+
+Create a virtual environment:
+
+```bash
+python -m venv .venv
+```
+
+Activate the virtual environment.
+
+Windows PowerShell:
+
+```powershell
+.\.venv\Scripts\Activate.ps1
+```
+
+Linux or macOS:
+
+```bash
+source .venv/bin/activate
+```
+
+Install the dependencies:
+
+```bash
+python -m pip install -r requirements.txt
 ```
 
 ## Running the Application
 
-The application requires **two terminals** running simultaneously.
+The application requires two terminals.
 
-### Terminal 1 — Backend
+### Terminal 1 — FastAPI Backend
 
-Open the first terminal and start the FastAPI server:
+Start the backend:
 
 ```bash
 python -m uvicorn app.main:app --reload
 ```
 
-Keep this terminal open while using the application.
+The API is available at:
+
+```text
+http://127.0.0.1:8000
+```
+
+Interactive API documentation:
+
+```text
+http://127.0.0.1:8000/docs
+```
 
 ### Terminal 2 — Command-Line Interface
 
-Open a second terminal, activate the virtual environment and run:
+Activate the virtual environment and run:
 
 ```bash
 python -m app.cli
 ```
 
-The CLI will first ask which display mode should be used:
+Choose one of the available display modes:
 
-```text
-1. Normal
-2. Detailed
-   ```
-   
-Then enter the flight information:
-   
-- Departure airport (ICAO)
-- Departure time (UTC)
-- Arrival airport (ICAO)
-- Arrival time (UTC)
-- Planned cruise altitude (ft)
-   
-## CLI Modes
-   
-### Normal Mode
+- Normal — basic flight weather summary
+- Detailed — airport evaluations, forecast scenarios and individual weather factors
 
-Normal mode displays the most important flight information, including:
+## API Reference
 
-- Route
-- Cruise altitude
-- Overall risk
-- Risk summary
-- Detected issues
-- Route points
-- Cruise-altitude wind
+### Health Check
 
-### Detailed Mode
+```http
+GET /health
+```
 
-Detailed mode includes additional information such as:
+### Flight Weather Check
 
-- Airport weather evaluation
-- Flight category
-- Route progress
-- Forecast pressure level
-- Forecast height
-- Individual weather risk factors
-- Missing weather information
-  
-
-Actual results depend on the selected route, time, altitude and weather data availability.
-  
-## API Endpoint
-  
-The main flight-check endpoint is:
-   
-```text
+```http
 POST /api/v1/flights/check
 ```
-  
-### Request Body
-  
-  ```json
+
+Example request:
+
+```json
 {
   "departure": {
-    "icao": "ICAO_CODE",
-    "time": "ISO_8601_DATETIME"
+    "icao": "EPWA",
+    "time": "2026-12-26T10:00:00+00:00"
   },
   "arrival": {
-    "icao": "ICAO_CODE",
-    "time": "ISO_8601_DATETIME"
+    "icao": "EPWR",
+    "time": "2026-12-26T12:00:00+00:00"
   },
-  "cruise_altitude_ft": "INTEGER"
+  "cruise_altitude_ft": 3500
 }
 ```
-  
-## Limitations
-  
-The application uses simplified weather evaluation rules.
-  
-Some important limitations include:
-  
-- Cruise-altitude wind is based on the nearest available pressure level
-- Cloud ceiling data is not available for every route forecast point
-- Route flight categories may sometimes be based on visibility only
-- Weather providers may temporarily return incomplete or unavailable data
-- Risk thresholds are project-specific and simplified
-- The application does not include aircraft-specific performance limitations
-- Wind direction relative to aircraft heading is not yet evaluated
-  
-## Planned Improvements
-  
-Possible future improvements include:
-  
-- Headwind and tailwind calculation
-- Crosswind calculation
-- Better cloud ceiling support
-- More advanced flight-category evaluation
-- Temperature at cruise altitude
-- Freezing-level information
-- Improved weather provider comparison
-- Automated tests
-- Graphical user interface
-- Exportable flight weather reports
-  
+
+The example illustrates the request structure. Use flight times covered by currently available forecasts.
+
+The response includes:
+
+- Departure and arrival weather reports
+- Airport weather evaluations
+- TAF forecast scenarios
+- Route coordinates and estimated times
+- Weather forecasts at individual route points
+- Weather provider comparisons
+- Overall risk and data completeness information
+- Detected weather issues
+
+## Example Output
+
+The following example comes from a development test using the EPWA–EPWR route.
+
+```text
+========== FLIGHT SUMMARY ==========
+Route: EPWA -> EPWR
+Cruise altitude: 3500 ft
+Detected risk: SEVERE
+Data status: INCOMPLETE
+
+WARNING: Weather assessment is incomplete.
+- Flight category unknown at 8 route point(s)
+
+Route points: 8
+
+Risk summary:
+LOW: 4 | MODERATE: 0 | HIGH: 2 | SEVERE: 2 | UNKNOWN: 0
+```
+
+Example airport evaluation:
+
+```text
+EPWA:
+  Timeline status: AVAILABLE
+  Prevailing/reference category: MVFR
+  Worst classified scenario: LIFR
+  Risk: SEVERE
+  Data status: INCOMPLETE
+  PROB40: LIFR
+```
+
+Actual results depend on flight parameters, forecast model output and data availability.
+
+## Current Limitations
+
+- Route weather evaluation currently relies primarily on Open-Meteo.
+- MET Norway is used for forecast comparison, not full independent risk evaluation.
+- Route cloud ceiling information is currently unavailable.
+- Cruise-altitude wind is approximated using the nearest available pressure level.
+- Weather phenomena are not yet comprehensively evaluated.
+- Surface weather forecasts do not represent all atmospheric conditions at cruise altitude.
+- The evaluation uses simplified, project-specific risk thresholds.
+- Aircraft-specific operating limitations are not included.
+- Routes are simplified and do not account for airspace restrictions, terrain clearance or operational requirements.
+- Automated regression testing and forecast accuracy validation are currently planned.
+
+## Development Roadmap
+
+### Weather Evaluation
+
+- [x] Weather risk and data completeness separation
+- [x] Weather provider failure handling
+- [x] METAR and TAF data normalization
+- [x] Scenario-based TAF interpretation
+- [ ] Comprehensive weather phenomena interpretation
+- [ ] Improved meteorological value validation
+- [ ] Improved wind gust interpretation
+- [ ] Automated unit and regression tests
+
+### Route Weather Analysis
+
+- [ ] Wind interpolation between pressure levels
+- [ ] Headwind and tailwind calculation
+- [ ] Crosswind analysis
+- [ ] Temperature at cruise altitude
+- [ ] Improved cloud ceiling estimation
+- [ ] Freezing level and potential icing information
+- [ ] Improved weather provider comparison
+
+### Application Development
+
+- [ ] SIGMET and AIRMET integration
+- [ ] Waypoint-based route planning
+- [ ] Aircraft-specific parameters
+- [ ] Continuous integration with GitHub Actions
+- [ ] Web-based graphical interface
+- [ ] Interactive route visualization
+- [ ] Exportable weather reports
+
+## Data Sources and References
+
+- [Aviation Weather Center](https://aviationweather.gov/)
+- [Aviation Weather Center — Graphical Forecasts for Aviation Help](https://aviationweather.gov/gfa/help/)
+- [Open-Meteo API Documentation](https://open-meteo.com/en/docs)
+- [MET Norway Weather API](https://api.met.no/)
+- [EASA](https://www.easa.europa.eu/)
+
 ## Disclaimer
-  
-This project is intended for **educational purposes only**.
-  
-The weather evaluation uses simplified rules and does not replace:
-  
-- Official aviation weather sources
-- METAR and TAF interpretation by a pilot
-- NOTAM checks
-- Professional flight planning
-- Aircraft-specific operating limitations
-- Pilot judgment
-  
-A `LOW` risk level does **not** guarantee safe VFR conditions.
-  
-Always use official aviation weather information and appropriate flight-planning procedures before conducting a flight.
+
+This project is intended for educational and software development purposes only.
+
+It is not a certified aviation weather briefing service, operational flight planning system or substitute for pilot judgment.
+
+Weather forecasts may contain errors, incomplete information and uncertainty.
+
+A LOW risk result does not guarantee safe flight conditions.
+
+Always use official aviation weather information, applicable aviation regulations, aircraft-specific operating limitations and appropriate flight planning procedures.
