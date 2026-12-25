@@ -1,106 +1,189 @@
+import logging
 import httpx
 
 from datetime import datetime, timezone
+from math import isfinite
+
 
 BASE_URL = "https://aviationweather.gov/api/data"
 
-# AviationWeather.gov expects a User-Agent header with the request.
 HEADERS = {
     "User-Agent": "VFR-Weather-Checker"
 }
 
+logger = logging.getLogger(__name__)
+
 
 def timestamp_to_iso(timestamp: int):
-    # Convert a Unix timestamp to an ISO 8601 UTC datetime string.
-    return datetime.fromtimestamp(timestamp, timezone.utc).isoformat()
+    # Convert a Unix timestamp to UTC.
+    return datetime.fromtimestamp(
+        timestamp,
+        timezone.utc
+    ).isoformat()
+
+
+def get_report(report_type: str, icao: str):
+    # Request a METAR or TAF report.
+    try:
+        response = httpx.get(
+            f"{BASE_URL}/{report_type}",
+            params={
+                "ids": icao,
+                "format": "json"
+            },
+            headers=HEADERS,
+            timeout=15.0
+        )
+
+        response.raise_for_status()
+
+        if response.status_code == 204:
+            return None
+
+        data = response.json()
+
+        # Validate the response structure.
+        if not isinstance(data, list) or not data:
+            return None
+
+        for report in data:
+            if (
+                isinstance(report, dict)
+                and report.get("icaoId") == icao
+            ):
+                return report
+
+        return None
+
+    except (httpx.HTTPError, ValueError) as error:
+        logger.warning(
+            "%s unavailable for %s: %s",
+            report_type.upper(),
+            icao,
+            error
+        )
+
+        return None
+
+
+def get_numeric_value(value):
+    # Reject missing or invalid numeric values.
+    if type(value) not in (int, float):
+        return None
+
+    if not isfinite(value):
+        return None
+
+    return value
 
 
 def get_metar(icao: str):
-    # Request the latest METAR observation for the selected airport.
-    response = httpx.get(
-        f"{BASE_URL}/metar",
-        params={
-            "ids": icao,
-            "format": "json"
-        },
-        headers=HEADERS
-    )
+    metar = get_report("metar", icao)
 
-    response.raise_for_status()
-
-    # HTTP 204 means that the server returned no weather report.
-    if response.status_code == 204:
+    if metar is None:
         return None
 
-    data = response.json()
-
-    if not data:
-        return None
-
-    # The API returns a list even when requesting a single airport.
-    metar = data[0]
-
-    # Return only the fields needed by the application.
     return {
-        "icao": metar["icaoId"],
-        "report_time": metar["reportTime"],
-        "temperature_c": metar["temp"],
-        "dew_point_c": metar["dewp"],
-        "wind_direction_deg": metar["wdir"],
-        "wind_speed_kt": metar["wspd"],
-        "visibility": metar["visib"],
-        "pressure_hpa": metar["altim"],
-        "flight_category": metar["fltCat"],
-        "cloud_cover": metar["cover"],
-        "clouds": metar["clouds"],
-        "raw_metar": metar["rawOb"],
+        "icao": metar.get("icaoId"),
+        "report_time": metar.get("reportTime"),
+        "temperature_c": metar.get("temp"),
+        "dew_point_c": metar.get("dewp"),
+        "wind_direction_deg": metar.get("wdir"),
+        "wind_speed_kt": metar.get("wspd"),
+        "visibility": metar.get("visib"),
+        "pressure_hpa": metar.get("altim"),
+        "flight_category": metar.get("fltCat"),
+        "cloud_cover": metar.get("cover"),
+        "clouds": metar.get("clouds"),
+        "raw_metar": metar.get("rawOb"),
     }
 
 
 def get_taf(icao: str):
-    # Request the terminal forecast for the selected airport.
-    response = httpx.get(
-        f"{BASE_URL}/taf",
-        params={
-            "ids": icao,
-            "format": "json"
-        },
-        headers=HEADERS
-    )
+    taf = get_report("taf", icao)
 
-    response.raise_for_status()
-
-    if response.status_code == 204:
+    if taf is None:
         return None
-
-    data = response.json()
-
-    if not data:
-        return None
-
-    taf = data[0]
 
     forecasts = []
 
-    # A TAF may contain multiple forecast periods with different conditions.
-    for forecast in taf["fcsts"]:
-        forecasts.append({
-            "from": timestamp_to_iso(forecast["timeFrom"]),
-            "to": timestamp_to_iso(forecast["timeTo"]),
-            "change": forecast["fcstChange"],
-            "wind_direction_deg": forecast["wdir"],
-            "wind_speed_kt": forecast["wspd"],
-            "wind_gust_kt": forecast["wgst"],
-            "visibility": forecast["visib"],
-            "weather": forecast["wxString"],
-            "clouds": forecast["clouds"],
-        })
+    try:
+        valid_from = taf["validTimeFrom"]
+        valid_to = taf["validTimeTo"]
 
-    return {
-        "icao": taf["icaoId"],
-        "issue_time": taf["issueTime"],
-        "valid_from": timestamp_to_iso(taf["validTimeFrom"]),
-        "valid_to": timestamp_to_iso(taf["validTimeTo"]),
-        "raw_taf": taf["rawTAF"],
-        "forecasts": forecasts,
-    }
+        if valid_from >= valid_to:
+            raise ValueError("Invalid TAF validity period")
+
+        forecast_data = taf.get("fcsts")
+
+        if not isinstance(forecast_data, list):
+            raise ValueError("Invalid forecast data")
+
+        if not forecast_data:
+            return None
+
+        for forecast in forecast_data:
+            time_from = forecast["timeFrom"]
+            time_to = forecast["timeTo"]
+
+            if time_from >= time_to:
+                raise ValueError("Invalid forecast period")
+
+            clouds = forecast.get("clouds")
+
+            if clouds is None:
+                clouds = []
+
+            if not isinstance(clouds, list):
+                raise ValueError("Invalid cloud data")
+
+            for cloud in clouds:
+                if not isinstance(cloud, dict):
+                    raise ValueError("Invalid cloud layer")
+
+                base = cloud.get("base")
+
+                if base is not None:
+                    if get_numeric_value(base) is None:
+                        raise ValueError("Invalid cloud base")
+
+            forecasts.append({
+                "from": timestamp_to_iso(time_from),
+                "to": timestamp_to_iso(time_to),
+                "change": forecast.get("fcstChange"),
+                "wind_direction_deg": forecast.get("wdir"),
+                "wind_speed_kt": get_numeric_value(
+                    forecast.get("wspd")
+                ),
+                "wind_gust_kt": get_numeric_value(
+                    forecast.get("wgst")
+                ),
+                "visibility": forecast.get("visib"),
+                "weather": forecast.get("wxString"),
+                "clouds": clouds,
+            })
+
+        return {
+            "icao": taf.get("icaoId"),
+            "issue_time": taf.get("issueTime"),
+            "valid_from": timestamp_to_iso(valid_from),
+            "valid_to": timestamp_to_iso(valid_to),
+            "raw_taf": taf.get("rawTAF"),
+            "forecasts": forecasts,
+        }
+
+    except (
+        KeyError,
+        TypeError,
+        ValueError,
+        OverflowError,
+        OSError,
+        AttributeError
+    ) as error:
+        logger.warning(
+            "Invalid TAF data for %s: %s",
+            icao,
+            error
+        )
+
+        return None

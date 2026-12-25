@@ -1,34 +1,60 @@
-def compare_weather(open_meteo: dict, met_norway: dict):
-    # If the second provider has no data, comparison cannot be performed.
-    if met_norway is None:
-        return {
-            "providers_available": 1,
-            "comparison_available": False
-        }
+from math import isfinite
 
-    # Compare the most important values returned by both providers.
-    return {
-        "providers_available": 2,
-        "comparison_available": True,
-        "temperature_difference_c": round(
-            abs(
-                open_meteo["temperature_c"]
-                - met_norway["temperature_c"]
-            ),
-            1
+
+def calculate_difference(first, second):
+    # Compare only valid numeric values.
+    if type(first) not in (int, float):
+        return None
+
+    if type(second) not in (int, float):
+        return None
+
+    if not isfinite(first) or not isfinite(second):
+        return None
+
+    return round(abs(first - second), 1)
+
+
+def compare_weather(
+    open_meteo: dict | None,
+    met_norway: dict | None
+):
+    # Count providers that returned weather data.
+    providers_available = sum(
+        bool(provider)
+        for provider in (open_meteo, met_norway)
+    )
+
+    open_meteo = open_meteo or {}
+    met_norway = met_norway or {}
+
+    # Compare individual weather parameters.
+    differences = {
+        "temperature_difference_c": calculate_difference(
+            open_meteo.get("temperature_c"),
+            met_norway.get("temperature_c")
         ),
-        "wind_speed_difference_kt": round(
-            abs(
-                open_meteo["wind_speed_kt"]
-                - met_norway["wind_speed_kt"]
-            ),
-            1
+        "wind_speed_difference_kt": calculate_difference(
+            open_meteo.get("wind_speed_kt"),
+            met_norway.get("wind_speed_kt")
         ),
-        "cloud_cover_difference": round(
-            abs(
-                open_meteo["cloud_cover"]
-                - met_norway["cloud_cover"]
-            ),
-            1
+        "cloud_cover_difference": calculate_difference(
+            open_meteo.get("cloud_cover"),
+            met_norway.get("cloud_cover")
         )
+    }
+
+    compared_parameters = sum(
+        value is not None
+        for value in differences.values()
+    )
+
+    return {
+        "providers_available": providers_available,
+        "comparison_available": compared_parameters > 0,
+        "comparison_complete": (
+            compared_parameters == len(differences)
+        ),
+        "compared_parameters": compared_parameters,
+        **differences
     }
