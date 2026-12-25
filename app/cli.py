@@ -87,14 +87,15 @@ def main():
     print("========== FLIGHT SUMMARY ==========")
     print(f"Route: {departure} -> {arrival}")
     print(f"Cruise altitude: {altitude} ft")
-    print(f"Overall risk: {evaluation['risk_level']}")
+    print(f"Detected risk: {evaluation['risk_level']}")
+    print(f"Data status: {evaluation['data_status']}")
 
     # Warn when the weather assessment is incomplete.
     missing_weather = evaluation["missing_weather_data"]
     unknown_categories = evaluation["unknown_flight_categories"]
     unknown_airports = evaluation["unknown_airport_evaluations"]
 
-    if missing_weather > 0 or unknown_categories > 0 or unknown_airports > 0:
+    if evaluation["data_status"] == "INCOMPLETE":
         print("\nWARNING: Weather assessment is incomplete.")
 
         if missing_weather > 0:
@@ -144,6 +145,7 @@ def main():
 
             print(f"\n{airport['icao']}:")
             print(f"  Risk: {airport_evaluation['risk_level']}")
+            print(f"  Data status: {airport_evaluation['data_status']}")
             print(
                 f"  Flight category: "
                 f"{airport_evaluation.get('flight_category', 'UNKNOWN')}"
@@ -192,6 +194,8 @@ def main():
             f"{point_evaluation['risk_level']}"
         )
 
+        print(f"  Data status: {point_evaluation['data_status']}")
+
         if cruise_wind:
             print(
                 f"  Cruise wind: {cruise_wind['wind_speed_kt']} kt "
@@ -224,7 +228,6 @@ def main():
                 print(f"  - {issue}")
         else:
             print("  No issues detected")
-
 
 if __name__ == "__main__":
     try:
